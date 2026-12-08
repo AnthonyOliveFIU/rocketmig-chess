@@ -1,0 +1,362 @@
+"""Fetch my recent Chess.com games, review new ones with Stockfish, and write JSON for the site.
+
+Move classification follows Chess.com's *published* Game Review model (support article
+"How are moves classified?"): expected points (0..1 win chance for the mover) are derived from the
+engine eval, and the expected points a move loses versus the engine's best decide its band:
+Best 0, Excellent <=0.02, Good <=0.05, Inaccuracy <=0.10, Mistake <=0.20, Blunder >0.20.
+Book, Forced, Great, Brilliant and Miss use the rules the article describes in words; their exact
+conditions here are my own heuristics (Chess.com does not publish them, nor its rating-adjusted
+expected-points curve, so a plain eval->win% curve is used for every rating).
+assets/game.js mirrors classify() so moves tried on the board are rated the same way.
+
+Only games whose JSON is missing or has an older SCHEMA are analyzed.
+
+Local run (TOOL_DIR defaults to the local tintins-chess-analysis checkout):
+    uv run --directory C:/Users/antho/tools/tintins-chess-analysis python C:/Users/antho/tools/chess-site/build.py Anthony_Ven 20
+"""
+import glob
+import io
+import json
+import math
+import os
+import sys
+
+TOOL_DIR = os.environ.get("TOOL_DIR", "C:/Users/antho/tools/tintins-chess-analysis")
+sys.path.insert(0, TOOL_DIR)
+
+import chess  # noqa: E402
+import chess.engine  # noqa: E402
+import chess.pgn  # noqa: E402
+import chess.svg  # noqa: E402
+from server import config  # noqa: E402
+from server.core import chesscom, openings  # noqa: E402
+
+SCHEMA = 2
+DEPTH = int(os.environ.get("ANALYSIS_DEPTH", "16"))
+K = 0.00368208  # same eval->win% curve as assets/common.js
+OUT = os.path.dirname(os.path.abspath(__file__))
+GAMES_DIR = os.path.join(OUT, "data", "games")
+PIECES_DIR = os.path.join(OUT, "assets", "pieces")
+VALUE = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 0}
+NAME = {chess.PAWN: "pawn", chess.KNIGHT: "knight", chess.BISHOP: "bishop", chess.ROOK: "rook",
+        chess.QUEEN: "queen", chess.KING: "king"}
+BANDS = [(0.02, "excellent"), (0.05, "good"), (0.10, "inaccuracy"), (0.20, "mistake")]
+BAD = ("inaccuracy", "mistake", "blunder", "miss")
+ARTICLE = {"inaccuracy": "an inaccuracy", "mistake": "a mistake", "blunder": "a blunder", "miss": "a miss"}
+
+
+def win_from_cp(cp):
+    return 100 / (1 + math.exp(-K * cp))
+
+
+def material(board, color):
+    return sum(VALUE[p.piece_type] * (1 if p.color == color else -1) for p in board.piece_map().values())
+
+
+def loss_words(n):
+    if n >= 8:
+        return "the queen"
+    if n >= 4:
+        return "a rook"
+    if n >= 2:
+        return "a piece" if n != 2 else "the exchange"
+    return "a pawn"
+
+
+# ---------- engine ----------
+
+def score_fields(board, info):
+    """win% for White plus display eval (cp or mate) for a position."""
+    if board.is_checkmate():
+        return {"w": 0.0 if board.turn == chess.WHITE else 100.0, "mate": 0}
+    if board.is_game_over():
+        return {"w": 50.0, "cp": 0}
+    s = info["score"].white()
+    if s.is_mate():
+        m = s.mate()
+        return {"w": 100.0 if m > 0 else 0.0, "mate": m}
+    cp = s.score()
+    return {"w": round(win_from_cp(cp), 2), "cp": cp}
+
+
+def analyse_position(eng, board):
+    node = {"fen": board.fen()}
+    if board.is_game_over():
+        node.update(score_fields(board, None))
+        return node
+    infos = eng.analyse(board, chess.engine.Limit(depth=DEPTH), multipv=2)
+    top = infos[0]
+    node.update(score_fields(board, top))
+    pv = top.get("pv", [])
+    if pv:
+        node["best"] = pv[0].uci()
+        node["pv"] = san_line(board, [m.uci() for m in pv[:8]])
+    if len(infos) > 1 and infos[1].get("pv"):
+        node["alt"] = infos[1]["pv"][0].uci()
+        node["alt_w"] = score_fields(board, infos[1])["w"]
+    return node
+
+
+def san_line(board, ucis):
+    b, out = board.copy(), []
+    for u in ucis:
+        m = chess.Move.from_uci(u)
+        if m not in b.legal_moves:
+            break
+        out.append(b.san(m))
+        b.push(m)
+    return out
+
+
+# ---------- classification (mirrored in assets/game.js) ----------
+
+def mover_e(w, mover_white):
+    return (w if mover_white else 100 - w) / 100
+
+
+def classify(before, after, move, mover_white, prev_cls, in_book, is_recapture, sac):
+    """before/after = analysed nodes around the move. Returns (classification, loss)."""
+    e_best = mover_e(before["w"], mover_white)
+    e_after = mover_e(after["w"], mover_white)
+    loss = max(0.0, e_best - e_after)
+    if in_book:
+        return "book", loss
+    if before.get("forced"):
+        return "forced", loss
+    if move == before.get("best") or loss < 0.005:
+        cls = "best"
+    else:
+        cls = next((c for limit, c in BANDS if loss <= limit), "blunder")
+    if cls in ("mistake", "blunder") and prev_cls in ("mistake", "blunder", "miss") \
+            and e_best >= 0.70 and e_after < 0.60:
+        return "miss", loss
+    e_alt = mover_e(before["alt_w"], mover_white) if "alt_w" in before else None
+    if cls in ("best", "excellent") and sac and e_after >= 0.45 and (e_alt is None or e_alt < 0.85):
+        return "brilliant", loss
+    if cls == "best" and e_alt is not None and e_best - e_alt >= 0.15 and e_after >= 0.40 \
+            and e_best < 0.92 and not is_recapture:
+        return "great", loss
+    return cls, loss
+
+
+# ---------- explanations ----------
+
+def move_facts(board, move):
+    """Short phrase about what a move does, from the board alone."""
+    san = board.san(move)
+    if san.endswith("#"):
+        return "It's checkmate."
+    bits = []
+    if board.is_castling(move):
+        bits.append("castles the king to safety")
+    elif board.is_capture(move):
+        victim = board.piece_at(move.to_square) or chess.Piece(chess.PAWN, not board.turn)
+        bits.append(f"captures a {NAME[victim.piece_type]}")
+    if move.promotion:
+        bits.append(f"promotes to a {NAME[move.promotion]}")
+    piece = board.piece_at(move.from_square)
+    back = 0 if board.turn == chess.WHITE else 7
+    if piece and piece.piece_type in (chess.KNIGHT, chess.BISHOP) and chess.square_rank(move.from_square) == back \
+            and board.fullmove_number <= 12 and not board.is_capture(move):
+        bits.append(f"develops the {NAME[piece.piece_type]}")
+    if san.endswith("+"):
+        bits.append("gives check")
+    return ("It " + " and ".join(bits) + ".") if bits else ""
+
+
+def line_material_drop(board, ucis, color, plies):
+    """Material `color` loses along a line, read once the captures settle (not mid-exchange)."""
+    b = board.copy()
+    start = material(b, color)
+    drop = 0
+    for i, u in enumerate(ucis[:max(plies, 1) + 4]):
+        m = chess.Move.from_uci(u)
+        if m not in b.legal_moves:
+            break
+        b.push(m)
+        drop = start - material(b, color)
+        nxt = chess.Move.from_uci(ucis[i + 1]) if i + 1 < len(ucis) else None
+        if i + 1 >= plies and (nxt is None or nxt not in b.legal_moves or not b.is_capture(nxt)):
+            break
+    return drop
+
+
+def explain(board, move, cls, before, after, opening_name, mover):
+    san = board.san(move)
+    best_uci = before.get("best")
+    best_san = board.san(chess.Move.from_uci(best_uci)) if best_uci else None
+    best_facts = move_facts(board, chess.Move.from_uci(best_uci)) if best_uci else ""
+    facts = move_facts(board, move)
+    if cls == "book":
+        return f"{san} is a book move" + (f" in the {opening_name}." if opening_name else ".")
+    if cls == "forced":
+        return f"{san} was the only legal move."
+    if cls == "brilliant":
+        return f"{san} is brilliant! It gives up material, but the engine says it is the strongest move here."
+    if cls == "great":
+        e = mover_e(after["w"], mover == chess.WHITE)
+        tail = "keeps your advantage" if e >= 0.6 else "holds the balance" if e >= 0.4 else "keeps you in the game"
+        return f"{san} is a great move. It's the only move that {tail}. {facts}".strip()
+    if cls == "best":
+        return f"{san} is the best move. {facts}".strip()
+    if cls in ("excellent", "good"):
+        word = "excellent" if cls == "excellent" else "good"
+        return f"{san} is {word}, but {best_san} was {'slightly ' if cls == 'excellent' else ''}better. {facts}".strip()
+
+    # inaccuracy / mistake / blunder / miss
+    parts = [f"{san} is {ARTICLE[cls]}."]
+    b2 = board.copy()
+    b2.push(move)
+    reply = after.get("best")
+    if after.get("mate") is not None and after["mate"] != 0 and (after["mate"] > 0) != (mover == chess.WHITE):
+        parts.append(f"It allows a forced mate in {abs(after['mate'])}"
+                     + (f", starting with {b2.san(chess.Move.from_uci(reply))}." if reply else "."))
+    elif reply:
+        drop = line_material_drop(b2, _pv_ucis(b2, after), mover, 1)
+        if drop >= 1:
+            parts.append(f"It allows {b2.san(chess.Move.from_uci(reply))}, which wins {loss_words(drop)}.")
+    if cls == "miss":
+        parts.append(f"Your opponent's last move was a mistake, and {best_san} would have punished it.")
+    if before.get("mate") is not None and before["mate"] != 0 and (before["mate"] > 0) == (mover == chess.WHITE):
+        parts.append(f"You had mate in {abs(before['mate'])} starting with {best_san}.")
+    elif best_san:
+        parts.append(f"Best was {best_san}" + (", which " + best_facts[3:].replace("'s ", "is ", 1)
+                                                if best_facts else ".") )
+    return " ".join(parts)
+
+
+def _pv_ucis(board, node):
+    """The stored SAN pv as UCI moves (for material counting along the line)."""
+    b, out = board.copy(), []
+    for san in node.get("pv", []):
+        try:
+            m = b.parse_san(san)
+        except ValueError:
+            break
+        out.append(m.uci())
+        b.push(m)
+    return out
+
+
+# ---------- game review ----------
+
+def review(g, me, eng, book):
+    game = chess.pgn.read_game(io.StringIO(g.pgn))
+    board = game.board()
+    moves = list(game.mainline_moves())
+    nodes = []
+    for mv in moves + [None]:
+        node = analyse_position(eng, board)
+        if board.legal_moves.count() == 1:
+            node["forced"] = True
+        nodes.append(node)
+        if mv is not None:
+            board.push(mv)
+
+    board = game.board()
+    in_book, prev_cls, opening_name = True, None, None
+    acc = {chess.WHITE: [], chess.BLACK: []}
+    for k, mv in enumerate(moves):
+        mover = board.turn
+        before, after = nodes[k], nodes[k + 1]
+        b_after = board.copy()
+        b_after.push(mv)
+        hit = book.get(b_after.epd())
+        in_book = in_book and hit is not None and k < 30
+        if hit:
+            opening_name = hit[1]
+        last = moves[k - 1] if k else None
+        is_recapture = bool(last and board.is_capture(mv) and mv.to_square == last.to_square)
+        # Sacrifice: material down 2+ after the opponent's best reply (a piece, not a pawn).
+        sac = line_material_drop(board, [mv.uci()] + _pv_ucis(b_after, after), mover, 2) >= 2
+        cls, loss = classify(before, after, mv.uci(), mover == chess.WHITE, prev_cls, in_book,
+                             is_recapture, sac)
+        before.update({
+            "ply": k + 1, "san": board.san(mv), "uci": mv.uci(), "cls": cls, "loss": round(loss, 4),
+            "best_san": board.san(chess.Move.from_uci(before["best"])) if before.get("best") else None,
+            "text": explain(board, mv, cls, before, after, opening_name, mover),
+            "color": "white" if mover == chess.WHITE else "black", "n": board.fullmove_number,
+        })
+        acc[mover].append(max(0.0, min(100.0, 103.1668 * math.exp(-0.04354 * loss * 100) - 3.1669)))
+        prev_cls = cls
+        board.push(mv)
+    for n in nodes:
+        n.pop("forced", None)
+
+    def avg(xs):
+        return round(sum(xs) / len(xs), 1) if xs else 100.0
+    return {
+        "schema": SCHEMA, "id": g.game_id, "url": g.url, "date": g.date, "end_time": g.end_time,
+        "speed": g.speed, "opening": opening_name or g.opening, "result": g.result, "me": me,
+        "white": {"name": g.white, "elo": g.white_elo, "accuracy": avg(acc[chess.WHITE])},
+        "black": {"name": g.black, "elo": g.black_elo, "accuracy": avg(acc[chess.BLACK])},
+        "nodes": nodes,
+    }
+
+
+def write_pieces():
+    """Piece SVGs (cburnett set, as shipped with python-chess) for the board renderer."""
+    os.makedirs(PIECES_DIR, exist_ok=True)
+    for color in (chess.WHITE, chess.BLACK):
+        for pt in chess.PIECE_TYPES:
+            p = chess.Piece(pt, color)
+            path = os.path.join(PIECES_DIR, ("w" if color else "b") + p.symbol().upper() + ".svg")
+            if not os.path.exists(path):
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(chess.svg.piece(p, size=45))
+
+
+def needs_review(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh).get("schema") != SCHEMA
+    except (OSError, ValueError):
+        return True
+
+
+def main():
+    user, count = sys.argv[1], int(sys.argv[2])
+    os.makedirs(GAMES_DIR, exist_ok=True)
+    write_pieces()
+    book = openings._book()
+    # Opening book for the browser (EPD -> name), so moves tried on the board can be rated "Book".
+    with open(os.path.join(OUT, "data", "book.json"), "w", encoding="utf-8") as fh:
+        json.dump({epd: name for epd, (_eco, name) in sorted(book.items())}, fh, separators=(",", ":"))
+    new = 0
+    fetched = chesscom.fetch_user_games(user, max=count)
+    if os.environ.get("KEEP_ONLY_LATEST") == "1":
+        # Show only the latest `count` games: drop reviews of games that fell out of the window.
+        keep = {f"{g.game_id}.json" for g in fetched}
+        for path in glob.glob(os.path.join(GAMES_DIR, "*.json")):
+            if os.path.basename(path) not in keep:
+                os.remove(path)
+    todo = [g for g in fetched if needs_review(os.path.join(GAMES_DIR, f"{g.game_id}.json"))]
+    if todo:
+        with chess.engine.SimpleEngine.popen_uci(config.STOCKFISH_PATH) as eng:
+            for g in todo:
+                me = "white" if g.white.lower() == user.lower() else "black"
+                print(f"analyzing {g.white} vs {g.black} ({g.date})", flush=True)
+                data = review(g, me, eng, book)
+                with open(os.path.join(GAMES_DIR, f"{g.game_id}.json"), "w", encoding="utf-8") as fh:
+                    json.dump(data, fh, separators=(",", ":"))
+                new += 1
+    summary = []
+    for path in glob.glob(os.path.join(GAMES_DIR, "*.json")):
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        if d.get("schema") != SCHEMA:
+            continue  # older than the fetch window; left out rather than shown half-broken
+        counts = {}
+        for n in d["nodes"]:
+            if n.get("color") == d["me"] and n.get("cls"):
+                counts[n["cls"]] = counts.get(n["cls"], 0) + 1
+        keep = ("id", "url", "date", "end_time", "speed", "opening", "result", "me", "white", "black")
+        summary.append({k: d[k] for k in keep} | {"counts": counts})
+    summary.sort(key=lambda d: d["end_time"], reverse=True)
+    with open(os.path.join(OUT, "data", "index.json"), "w", encoding="utf-8") as fh:
+        json.dump({"user": user, "games": summary}, fh, separators=(",", ":"))
+    print(f"{new} game(s) analyzed, {len(summary)} total")
+
+
+if __name__ == "__main__":
+    main()

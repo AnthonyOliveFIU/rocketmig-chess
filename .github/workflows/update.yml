@@ -1,0 +1,93 @@
+# Checks Chess.com for new games every hour, reviews new ones with Stockfish,
+# commits their JSON, and redeploys the site (every run, so pushes to main always ship).
+name: Update games
+
+on:
+  schedule:
+    - cron: "7 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: update-and-deploy
+  cancel-in-progress: false
+
+env:
+  CHESS_USERNAME: Rocketmig
+  GAME_COUNT: "10"
+  KEEP_ONLY_LATEST: "1"  # the site shows only the latest GAME_COUNT games
+  # Pinned commit of the analysis engine wrapper, reviewed before use.
+  TOOL_REPO: Chess-analysis-mcp/tintins-chess-analysis
+  TOOL_SHA: 88b265af8a3c07c10438182feacb2ff96e844d29
+
+jobs:
+  update:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.commit.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ env.TOOL_REPO }}
+          ref: ${{ env.TOOL_SHA }}
+          path: tool
+
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install analysis tool and Stockfish
+        env:
+          CHESS_DATA_DIR: ${{ runner.temp }}/chessdata
+        run: |
+          uv sync --directory tool
+          uv run --directory tool python scripts/download_stockfish.py
+
+      - name: Fetch and review new games
+        env:
+          TOOL_DIR: ${{ github.workspace }}/tool
+          CHESS_DATA_DIR: ${{ runner.temp }}/chessdata
+          CHESS_HISTORY: "0"
+          CHESS_UPDATE_CHECK: "0"
+        run: uv run --directory tool python "$GITHUB_WORKSPACE/build.py" "$CHESS_USERNAME" "$GAME_COUNT"
+
+      - name: Commit new games
+        id: commit
+        run: |
+          git add data assets/pieces
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Add new games"
+            git push
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy:
+    needs: update
+    # Deploy on every run: a queued scheduled run can replace a pending push run, so the
+    # scheduled run must also ship any UI change, not only new games.
+    if: always() && needs.update.result != 'failure'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: .
+      - id: deploy
+        uses: actions/deploy-pages@v5

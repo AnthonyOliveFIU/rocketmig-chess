@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game Review</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+<link rel="icon" href="assets/pieces/wN.svg" type="image/svg+xml">
+</head>
+<body>
+<a class="skip" href="#move-card">Skip to move review</a>
+<header class="topbar">
+  <a class="brand" href="./"><img src="assets/pieces/wN.svg" alt="" width="28" height="28">Game Review</a>
+  <nav aria-label="Main">
+    <a class="navlink" href="./">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg><span>All games</span></a>
+    <a class="navlink" id="ext" href="#" rel="noopener">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg><span>Chess.com</span></a>
+  </nav>
+</header>
+<main class="page">
+  <h1 class="sr-only" id="title">Game review</h1>
+  <div class="review" id="review">
+    <section class="board-col" aria-label="Board">
+      <div class="player-bar" id="top-player"></div>
+      <div class="board-wrap">
+        <div class="evalbar" id="evalbar" role="img" aria-label="Evaluation">
+          <div class="fill" id="evalfill"></div><span class="lbl" id="evallbl"></span>
+        </div>
+        <div class="board" id="board">
+          <div class="squares" id="squares"></div>
+          <svg class="arrows" id="arrows" viewBox="0 0 8 8" aria-hidden="true"></svg>
+        </div>
+      </div>
+      <div class="player-bar" id="bottom-player"></div>
+      <div class="controls" role="toolbar" aria-label="Move navigation">
+        <button class="ctl" id="first" aria-label="First move"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 18l-6-6 6-6M7 6v12"/></svg></button>
+        <button class="ctl" id="prev" aria-label="Previous move"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <button class="ctl" id="next" aria-label="Next move"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg></button>
+        <button class="ctl" id="last" aria-label="Last move"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18l6-6-6-6M17 6v12"/></svg></button>
+        <button class="ctl" id="flip" aria-label="Flip board"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3"/></svg></button>
+      </div>
+      <p class="hint muted board-hint">Drag or tap a piece to try your own moves. The engine runs in your browser.</p>
+    </section>
+
+    <aside class="panel" aria-label="Game review">
+      <section class="card move-card" id="move-card" tabindex="-1">
+        <div id="coach" aria-live="polite"></div>
+        <div class="engine-line" id="engine-line"></div>
+        <div class="actions" id="actions"></div>
+      </section>
+
+      <section class="card" aria-labelledby="sum-h">
+        <div class="panel-head"><h2 id="sum-h">Game Review</h2><span class="muted" id="meta"></span></div>
+        <div class="accs" id="accs"></div>
+        <table class="counts" id="counts"><caption class="sr-only">Move classifications per player</caption></table>
+      </section>
+
+      <section class="card" aria-labelledby="graph-h">
+        <div class="panel-head"><h2 id="graph-h">Advantage</h2><span class="muted hint">Click to jump</span></div>
+        <svg class="graph" id="graph" preserveAspectRatio="none" role="img" aria-label="Win chance over the game"></svg>
+      </section>
+
+      <section class="card" aria-labelledby="km-h">
+        <div class="panel-head"><h2 id="km-h">Your key moments</h2></div>
+        <ul class="moments" id="moments"></ul>
+      </section>
+
+      <section class="card" aria-labelledby="mv-h">
+        <div class="panel-head"><h2 id="mv-h">Moves</h2><span class="muted hint"><kbd>←</kbd> <kbd>→</kbd> to step</span></div>
+        <div class="moves" id="moves"></div>
+      </section>
+      <p class="muted hint">Ratings follow Chess.com's published Game Review categories, computed with Stockfish. Their exact formula isn't public, so a few moves may be rated differently there.</p>
+    </aside>
+  </div>
+</main>
+<script src="assets/common.js"></script>
+<script type="module" src="assets/game.js"></script>
+</body>
+</html>

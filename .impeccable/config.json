@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-08T01:15:14.423Z",
+        "reason": "assistant decided: Inter is the typography the ui-ux-pro-max design system (which the user asked to use) recommended for this chess review site"
+      }
+    ]
+  }
+}
