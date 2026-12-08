@@ -53,6 +53,7 @@ function outcome(result, me) {
 }
 
 function winFromCp(cp) { return 100 / (1 + Math.exp(-0.00368208 * cp)); }
+const SPEED_FACTOR = { bullet: 1.15, blitz: 1.0, rapid: 0.9, classical: 0.8, daily: 0.75, correspondence: 0.75, unknown: 1.0 };
 function cap(s) { return s ? s[0].toUpperCase() + s.slice(1) : ""; }
 
 function fmtDate(d) {

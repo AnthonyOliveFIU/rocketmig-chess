@@ -31,7 +31,7 @@ import chess.svg  # noqa: E402
 from server import config  # noqa: E402
 from server.core import chesscom, openings  # noqa: E402
 
-SCHEMA = 2
+SCHEMA = 3
 DEPTH = int(os.environ.get("ANALYSIS_DEPTH", "16"))
 K = 0.00368208  # same eval->win% curve as assets/common.js
 OUT = os.path.dirname(os.path.abspath(__file__))
@@ -43,13 +43,26 @@ NAME = {chess.PAWN: "pawn", chess.KNIGHT: "knight", chess.BISHOP: "bishop", ches
 BANDS = [(0.02, "excellent"), (0.05, "good"), (0.10, "inaccuracy"), (0.20, "mistake")]
 BAD = ("inaccuracy", "mistake", "blunder", "miss")
 
+# Time-control tolerance factors (blitz = 1.0 baseline, matching tintins-chess-analysis).
+# Faster modes (bullet) allow slightly wider expected-points loss; slower modes (rapid, daily)
+# apply tighter thresholds and stricter accuracy scaling because players have more thinking time.
+SPEED_FACTORS = {
+    "bullet": 1.15,
+    "blitz": 1.0,
+    "rapid": 0.90,
+    "classical": 0.80,
+    "daily": 0.75,
+    "correspondence": 0.75,
+    "unknown": 1.0,
+}
+
 # Game accuracy, fitted to Chess.com's own accuracies (public API "accuracies" field) for 65 reviewed
 # games / 130 player scores: 5-fold cross-validated mean absolute error 4.6 points (the old plain
 # Lichess-curve mean was off by 15.1, Lichess's exact method by 8.0). Chess.com's CAPS2 formula is
 # not public; this is a fit, not their code. Per move: expected-points loss L (0..100, flatter
-# eval curve than the move-rating one), score = 85.98*exp(-0.1331*L) + 14.02 (book/forced = 100);
-# game = 0.217*mean + 0.783*harmonic mean.
-ACC_MODEL = 2
+# eval curve than the move-rating one, scaled by time-control factor), score = 85.98*exp(-0.1331*L)
+# + 14.02 (book/forced = 100); game = 0.217*mean + 0.783*harmonic mean.
+ACC_MODEL = 3
 RATING_MODEL = 1
 ACC_K, ACC_B, ACC_FLOOR, ACC_T = 0.002138, 0.1331, 14.02, 0.217
 ARTICLE = {"inaccuracy": "an inaccuracy", "mistake": "a mistake", "blunder": "a blunder", "miss": "a miss"}
@@ -82,7 +95,12 @@ def accuracy_cp(n):
     return max(-1000, min(1000, n.get("cp", 0)))
 
 
-def game_accuracy(nodes, color):
+def speed_factor(speed):
+    return SPEED_FACTORS.get((speed or "unknown").lower(), 1.0)
+
+
+def game_accuracy(nodes, color, speed="blitz"):
+    factor = speed_factor(speed)
     scores = []
     for k in range(len(nodes) - 1):
         n = nodes[k]
@@ -93,7 +111,7 @@ def game_accuracy(nodes, color):
             continue
         pb = 1 / (1 + math.exp(-ACC_K * accuracy_cp(n)))
         pa = 1 / (1 + math.exp(-ACC_K * accuracy_cp(nodes[k + 1])))
-        loss = max(0.0, (pb - pa) * (1 if color == "white" else -1)) * 100
+        loss = max(0.0, (pb - pa) * (1 if color == "white" else -1)) * 100 / factor
         scores.append(min(100.0, (100 - ACC_FLOOR) * math.exp(-ACC_B * loss) + ACC_FLOOR))
     if not scores:
         return 100.0
@@ -174,8 +192,9 @@ def mover_e(w, mover_white):
     return (w if mover_white else 100 - w) / 100
 
 
-def classify(before, after, move, mover_white, prev_cls, in_book, is_recapture, sac):
+def classify(before, after, move, mover_white, prev_cls, in_book, is_recapture, sac, speed="blitz"):
     """before/after = analysed nodes around the move. Returns (classification, loss)."""
+    factor = speed_factor(speed)
     e_best = mover_e(before["w"], mover_white)
     e_after = mover_e(after["w"], mover_white)
     loss = max(0.0, e_best - e_after)
@@ -183,10 +202,10 @@ def classify(before, after, move, mover_white, prev_cls, in_book, is_recapture, 
         return "book", loss
     if before.get("forced"):
         return "forced", loss
-    if move == before.get("best") or loss < 0.005:
+    if move == before.get("best") or loss < 0.005 * factor:
         cls = "best"
     else:
-        cls = next((c for limit, c in BANDS if loss <= limit), "blunder")
+        cls = next((c for limit, c in BANDS if loss <= limit * factor), "blunder")
     if cls in ("mistake", "blunder") and prev_cls in ("mistake", "blunder", "miss") \
             and e_best >= 0.70 and e_after < 0.60:
         return "miss", loss
@@ -329,7 +348,7 @@ def review(g, me, eng, book):
         # Sacrifice: material down 2+ after the opponent's best reply (a piece, not a pawn).
         sac = line_material_drop(board, [mv.uci()] + _pv_ucis(b_after, after), mover, 2) >= 2
         cls, loss = classify(before, after, mv.uci(), mover == chess.WHITE, prev_cls, in_book,
-                             is_recapture, sac)
+                             is_recapture, sac, g.speed)
         before.update({
             "ply": k + 1, "san": board.san(mv), "uci": mv.uci(), "cls": cls, "loss": round(loss, 4),
             "best_san": board.san(chess.Move.from_uci(before["best"])) if before.get("best") else None,
@@ -341,8 +360,8 @@ def review(g, me, eng, book):
     for n in nodes:
         n.pop("forced", None)
 
-    w_acc = game_accuracy(nodes, "white")
-    b_acc = game_accuracy(nodes, "black")
+    w_acc = game_accuracy(nodes, "white", g.speed)
+    b_acc = game_accuracy(nodes, "black", g.speed)
     plies = len(moves)
     return {
         "schema": SCHEMA, "acc_model": ACC_MODEL, "rating_model": RATING_MODEL, "id": g.game_id, "url": g.url,
@@ -411,7 +430,7 @@ def main():
         if d.get("acc_model") != ACC_MODEL or d.get("rating_model") != RATING_MODEL:  # cheap: reuses saved evals
             if d.get("acc_model") != ACC_MODEL:
                 for side in ("white", "black"):
-                    d[side]["accuracy"] = game_accuracy(d["nodes"], side)
+                    d[side]["accuracy"] = game_accuracy(d["nodes"], side, d.get("speed", "unknown"))
                 d["acc_model"] = ACC_MODEL
             plies = max(len(d["nodes"]) - 1, 1)
             for side, opp in (("white", "black"), ("black", "white")):

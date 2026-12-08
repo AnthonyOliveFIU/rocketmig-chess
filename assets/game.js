@@ -140,11 +140,13 @@ function sanLine(fen, ucis) {
 
 // Mirrors classify() in build.py for categories that need no game history.
 function classifyLive(pe, ce, uci, moverWhite, forced, recapture) {
+  const factor = SPEED_FACTOR[(g.speed || "unknown").toLowerCase()] ?? 1.0;
   const mv = (w) => (moverWhite ? w : 100 - w) / 100;
   const eb = mv(pe.w), ea = mv(ce.w), loss = Math.max(0, eb - ea);
   if (forced) return ["forced", loss];
-  let cls = uci === pe.best || loss < 0.005 ? "best"
-    : loss <= 0.02 ? "excellent" : loss <= 0.05 ? "good" : loss <= 0.10 ? "inaccuracy" : loss <= 0.20 ? "mistake" : "blunder";
+  let cls = uci === pe.best || loss < 0.005 * factor ? "best"
+    : loss <= 0.02 * factor ? "excellent" : loss <= 0.05 * factor ? "good"
+    : loss <= 0.10 * factor ? "inaccuracy" : loss <= 0.20 * factor ? "mistake" : "blunder";
   const ealt = pe.alt_w != null ? mv(pe.alt_w) : null;
   if (cls === "best" && ealt != null && eb - ealt >= 0.15 && ea >= 0.40 && eb < 0.92 && !recapture) cls = "great";
   return [cls, loss];
