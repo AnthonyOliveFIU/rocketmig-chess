@@ -15,8 +15,9 @@ JSON under `data/`, and redeploys the site. Run it by hand from the Actions tab
 Every move is rated with the categories from Chess.com's published Game Review article
 (Brilliant, Great, Best, Excellent, Good, Book, Inaccuracy, Mistake, Miss, Blunder, Forced), using
 the published expected-points-loss bands. Chess.com's rating-adjusted curve and accuracy formula
-are not public, so `build.py` uses a plain eval-to-win% curve and Lichess-style accuracy; some moves
-may be rated differently there. On the review page you can move pieces: a Stockfish 19 build runs
+are not public, so `build.py` uses a plain eval-to-win% curve for ratings; some moves may be rated
+differently there. Accuracy uses a formula fitted to the accuracies Chess.com publishes in its API
+for 65 reviewed games (cross-validated mean error 4.6 points; see `game_accuracy` in `build.py`). On the review page you can move pieces: a Stockfish 19 build runs
 in the browser (`assets/engine/`, GPL-3, from https://github.com/nmrugg/stockfish.js) to rate them.
 
 ## Layout

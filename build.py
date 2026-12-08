@@ -42,6 +42,15 @@ NAME = {chess.PAWN: "pawn", chess.KNIGHT: "knight", chess.BISHOP: "bishop", ches
         chess.QUEEN: "queen", chess.KING: "king"}
 BANDS = [(0.02, "excellent"), (0.05, "good"), (0.10, "inaccuracy"), (0.20, "mistake")]
 BAD = ("inaccuracy", "mistake", "blunder", "miss")
+
+# Game accuracy, fitted to Chess.com's own accuracies (public API "accuracies" field) for 65 reviewed
+# games / 130 player scores: 5-fold cross-validated mean absolute error 4.6 points (the old plain
+# Lichess-curve mean was off by 15.1, Lichess's exact method by 8.0). Chess.com's CAPS2 formula is
+# not public; this is a fit, not their code. Per move: expected-points loss L (0..100, flatter
+# eval curve than the move-rating one), score = 85.98*exp(-0.1331*L) + 14.02 (book/forced = 100);
+# game = 0.217*mean + 0.783*harmonic mean.
+ACC_MODEL = 2
+ACC_K, ACC_B, ACC_FLOOR, ACC_T = 0.002138, 0.1331, 14.02, 0.217
 ARTICLE = {"inaccuracy": "an inaccuracy", "mistake": "a mistake", "blunder": "a blunder", "miss": "a miss"}
 
 
@@ -61,6 +70,34 @@ def loss_words(n):
     if n >= 2:
         return "a piece" if n != 2 else "the exchange"
     return "a pawn"
+
+
+def accuracy_cp(n):
+    """Node eval in White centipawns for the accuracy model (mates count as +-1000)."""
+    if n.get("mate") is not None:
+        if n["mate"] == 0:
+            return -1000 if n["fen"].split()[1] == "w" else 1000
+        return 1000 if n["mate"] > 0 else -1000
+    return max(-1000, min(1000, n.get("cp", 0)))
+
+
+def game_accuracy(nodes, color):
+    scores = []
+    for k in range(len(nodes) - 1):
+        n = nodes[k]
+        if n.get("color") != color:
+            continue
+        if n.get("cls") in ("book", "forced"):
+            scores.append(100.0)
+            continue
+        pb = 1 / (1 + math.exp(-ACC_K * accuracy_cp(n)))
+        pa = 1 / (1 + math.exp(-ACC_K * accuracy_cp(nodes[k + 1])))
+        loss = max(0.0, (pb - pa) * (1 if color == "white" else -1)) * 100
+        scores.append(min(100.0, (100 - ACC_FLOOR) * math.exp(-ACC_B * loss) + ACC_FLOOR))
+    if not scores:
+        return 100.0
+    harmonic = len(scores) / sum(1 / max(x, 1.0) for x in scores)
+    return round(ACC_T * sum(scores) / len(scores) + (1 - ACC_T) * harmonic, 1)
 
 
 # ---------- engine ----------
@@ -255,7 +292,6 @@ def review(g, me, eng, book):
 
     board = game.board()
     in_book, prev_cls, opening_name = True, None, None
-    acc = {chess.WHITE: [], chess.BLACK: []}
     for k, mv in enumerate(moves):
         mover = board.turn
         before, after = nodes[k], nodes[k + 1]
@@ -277,19 +313,16 @@ def review(g, me, eng, book):
             "text": explain(board, mv, cls, before, after, opening_name, mover),
             "color": "white" if mover == chess.WHITE else "black", "n": board.fullmove_number,
         })
-        acc[mover].append(max(0.0, min(100.0, 103.1668 * math.exp(-0.04354 * loss * 100) - 3.1669)))
         prev_cls = cls
         board.push(mv)
     for n in nodes:
         n.pop("forced", None)
 
-    def avg(xs):
-        return round(sum(xs) / len(xs), 1) if xs else 100.0
     return {
-        "schema": SCHEMA, "id": g.game_id, "url": g.url, "date": g.date, "end_time": g.end_time,
+        "schema": SCHEMA, "acc_model": ACC_MODEL, "id": g.game_id, "url": g.url, "date": g.date, "end_time": g.end_time,
         "speed": g.speed, "opening": opening_name or g.opening, "result": g.result, "me": me,
-        "white": {"name": g.white, "elo": g.white_elo, "accuracy": avg(acc[chess.WHITE])},
-        "black": {"name": g.black, "elo": g.black_elo, "accuracy": avg(acc[chess.BLACK])},
+        "white": {"name": g.white, "elo": g.white_elo, "accuracy": game_accuracy(nodes, "white")},
+        "black": {"name": g.black, "elo": g.black_elo, "accuracy": game_accuracy(nodes, "black")},
         "nodes": nodes,
     }
 
@@ -346,6 +379,12 @@ def main():
             d = json.load(fh)
         if d.get("schema") != SCHEMA:
             continue  # older than the fetch window; left out rather than shown half-broken
+        if d.get("acc_model") != ACC_MODEL:  # cheap: reuses the saved evals, no engine
+            for side in ("white", "black"):
+                d[side]["accuracy"] = game_accuracy(d["nodes"], side)
+            d["acc_model"] = ACC_MODEL
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(d, fh, separators=(",", ":"))
         counts = {}
         for n in d["nodes"]:
             if n.get("color") == d["me"] and n.get("cls"):
