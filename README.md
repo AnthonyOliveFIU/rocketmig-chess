@@ -1,11 +1,11 @@
 # Rocketmig's chess games
 
-Rocketmig's latest 10 Chess.com games, reviewed move by move by Stockfish:
+Rocketmig's latest 30 Chess.com games, reviewed move by move by Stockfish:
 https://anthonyolivefiu.github.io/rocketmig-chess/
 
 ## How it updates
 
-`.github/workflows/update.yml` runs every hour. It fetches the latest 10 Chess.com games, drops older ones,
+`.github/workflows/update.yml` runs every hour. It fetches the latest 30 Chess.com games, drops older ones,
 analyzes any game it has not seen (both sides, so every move gets a classification), commits the
 JSON under `data/`, and redeploys the site. Run it by hand from the Actions tab
 ("Update games" > "Run workflow").
@@ -30,5 +30,5 @@ in the browser (`assets/engine/`, GPL-3, from https://github.com/nmrugg/stockfis
 ## Run locally
 
     $env:KEEP_ONLY_LATEST = "1"
-    uv run --directory C:/Users/antho/tools/tintins-chess-analysis python build.py Rocketmig 10
+    uv run --directory C:/Users/antho/tools/tintins-chess-analysis python build.py Rocketmig 30
     python -m http.server 8000

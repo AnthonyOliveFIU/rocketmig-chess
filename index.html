@@ -3,31 +3,65 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chess Games</title>
-<meta name="description" content="Recent Chess.com games, reviewed move by move with Stockfish.">
+<title>Chess Games — Game Review</title>
+<meta name="description" content="Recent Chess.com games, reviewed move by move with Stockfish and estimated Game Rating.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Montserrat:wght@600;700;800&display=swap">
 <link rel="stylesheet" href="assets/style.css">
 <link rel="icon" href="assets/pieces/wN.svg" type="image/svg+xml">
 </head>
 <body>
 <a class="skip" href="#main">Skip to games</a>
 <header class="topbar">
-  <a class="brand" href="./"><img src="assets/pieces/wN.svg" alt="" width="28" height="28">Game Review</a>
+  <a class="brand" href="./">
+    <span class="brand-mark" aria-hidden="true"><img src="assets/pieces/wN.svg" alt="" width="24" height="24"></span>
+    <span class="brand-text">Game Review</span>
+  </a>
   <nav aria-label="Main">
-    <a class="navlink" href="./" aria-current="page">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>Games</span></a>
+    <a class="navlink active" href="./" aria-current="page">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      <span>Games</span>
+    </a>
+    <a class="navlink" id="profile-link" href="https://www.chess.com/" target="_blank" rel="noopener">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+      <span>Chess.com</span>
+    </a>
   </nav>
 </header>
+
 <main id="main" class="page">
-  <section class="card profile" aria-labelledby="who">
-    <div class="avatar" id="avatar" aria-hidden="true"></div>
-    <div class="who"><h1 id="who">Loading…</h1><p class="muted" id="sub"></p></div>
-    <div class="stats" id="stats"></div>
+  <section class="card dossier" aria-labelledby="who">
+    <div class="dossier-id">
+      <div class="avatar" id="avatar" aria-hidden="true"></div>
+      <div class="who">
+        <div class="who-row">
+          <h1 id="who">Loading…</h1>
+          <span class="elo-chip num" id="current-elo" hidden></span>
+        </div>
+        <p class="muted" id="sub"></p>
+      </div>
+    </div>
+    <div class="dossier-metrics" id="stats"></div>
   </section>
-  <div class="panel-head"><h2>Recent games</h2><p class="updated muted" id="updated"></p></div>
+
+  <section class="list-toolbar" aria-label="Filter games">
+    <div class="filter-group" id="speed-filters" role="group" aria-label="Time control"></div>
+    <div class="filter-group" id="result-filters" role="group" aria-label="Outcome"></div>
+    <label class="search-box">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="search" type="search" placeholder="Search opponent or opening…" autocomplete="off">
+    </label>
+  </section>
+
+  <div class="list-meta-row">
+    <h2 id="list-heading">Recent games</h2>
+    <p class="updated muted" id="updated"></p>
+  </div>
+
   <ul class="card games" id="games" aria-live="polite"></ul>
 </main>
+
 <script src="assets/common.js"></script>
 <script src="assets/list.js"></script>
 </body>

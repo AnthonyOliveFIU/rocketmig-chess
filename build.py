@@ -12,7 +12,7 @@ assets/game.js mirrors classify() so moves tried on the board are rated the same
 Only games whose JSON is missing or has an older SCHEMA are analyzed.
 
 Local run (TOOL_DIR defaults to the local tintins-chess-analysis checkout):
-    uv run --directory C:/Users/antho/tools/tintins-chess-analysis python C:/Users/antho/tools/chess-site/build.py Anthony_Ven 20
+    uv run --directory C:/Users/antho/tools/tintins-chess-analysis python C:/Users/antho/tools/chess-site/build.py Anthony_Ven 30
 """
 import glob
 import io
@@ -50,6 +50,7 @@ BAD = ("inaccuracy", "mistake", "blunder", "miss")
 # eval curve than the move-rating one), score = 85.98*exp(-0.1331*L) + 14.02 (book/forced = 100);
 # game = 0.217*mean + 0.783*harmonic mean.
 ACC_MODEL = 2
+RATING_MODEL = 1
 ACC_K, ACC_B, ACC_FLOOR, ACC_T = 0.002138, 0.1331, 14.02, 0.217
 ARTICLE = {"inaccuracy": "an inaccuracy", "mistake": "a mistake", "blunder": "a blunder", "miss": "a miss"}
 
@@ -98,6 +99,28 @@ def game_accuracy(nodes, color):
         return 100.0
     harmonic = len(scores) / sum(1 / max(x, 1.0) for x in scores)
     return round(ACC_T * sum(scores) / len(scores) + (1 - ACC_T) * harmonic, 1)
+
+
+def game_rating(elo, opp_elo, acc, result, color, plies=None):
+    """Estimate a Chess.com-style Game Rating (performance Elo) from accuracy, ratings, and result."""
+    if elo and opp_elo:
+        base = 0.5 * (elo + opp_elo)
+    elif elo or opp_elo:
+        base = float(elo or opp_elo)
+    else:
+        base = 800.0
+    expected = 53.0 + 37.0 / (1.0 + math.exp(-(base - 1100.0) / 550.0))
+    diff = acc - expected
+    if result == "1/2-1/2":
+        res_adj = 0.0
+    elif (result == "1-0") == (color == "white"):
+        res_adj = 40.0
+    else:
+        res_adj = -40.0
+    damp = min(1.0, max(0.35, (plies or 40) / 16.0))
+    raw = base + (26.0 * diff + res_adj) * damp
+    clamped = max(100.0, min(3200.0, raw))
+    return int(round(clamped / 50.0) * 50)
 
 
 # ---------- engine ----------
@@ -318,11 +341,17 @@ def review(g, me, eng, book):
     for n in nodes:
         n.pop("forced", None)
 
+    w_acc = game_accuracy(nodes, "white")
+    b_acc = game_accuracy(nodes, "black")
+    plies = len(moves)
     return {
-        "schema": SCHEMA, "acc_model": ACC_MODEL, "id": g.game_id, "url": g.url, "date": g.date, "end_time": g.end_time,
-        "speed": g.speed, "opening": opening_name or g.opening, "result": g.result, "me": me,
-        "white": {"name": g.white, "elo": g.white_elo, "accuracy": game_accuracy(nodes, "white")},
-        "black": {"name": g.black, "elo": g.black_elo, "accuracy": game_accuracy(nodes, "black")},
+        "schema": SCHEMA, "acc_model": ACC_MODEL, "rating_model": RATING_MODEL, "id": g.game_id, "url": g.url,
+        "date": g.date, "end_time": g.end_time, "speed": g.speed, "opening": opening_name or g.opening,
+        "result": g.result, "me": me,
+        "white": {"name": g.white, "elo": g.white_elo, "accuracy": w_acc,
+                  "game_rating": game_rating(g.white_elo, g.black_elo, w_acc, g.result, "white", plies)},
+        "black": {"name": g.black, "elo": g.black_elo, "accuracy": b_acc,
+                  "game_rating": game_rating(g.black_elo, g.white_elo, b_acc, g.result, "black", plies)},
         "nodes": nodes,
     }
 
@@ -379,10 +408,17 @@ def main():
             d = json.load(fh)
         if d.get("schema") != SCHEMA:
             continue  # older than the fetch window; left out rather than shown half-broken
-        if d.get("acc_model") != ACC_MODEL:  # cheap: reuses the saved evals, no engine
-            for side in ("white", "black"):
-                d[side]["accuracy"] = game_accuracy(d["nodes"], side)
-            d["acc_model"] = ACC_MODEL
+        if d.get("acc_model") != ACC_MODEL or d.get("rating_model") != RATING_MODEL:  # cheap: reuses saved evals
+            if d.get("acc_model") != ACC_MODEL:
+                for side in ("white", "black"):
+                    d[side]["accuracy"] = game_accuracy(d["nodes"], side)
+                d["acc_model"] = ACC_MODEL
+            plies = max(len(d["nodes"]) - 1, 1)
+            for side, opp in (("white", "black"), ("black", "white")):
+                d[side]["game_rating"] = game_rating(
+                    d[side].get("elo"), d[opp].get("elo"), d[side]["accuracy"], d["result"], side, plies
+                )
+            d["rating_model"] = RATING_MODEL
             with open(path, "w", encoding="utf-8") as fh:
                 json.dump(d, fh, separators=(",", ":"))
         counts = {}
@@ -390,7 +426,7 @@ def main():
             if n.get("color") == d["me"] and n.get("cls"):
                 counts[n["cls"]] = counts.get(n["cls"], 0) + 1
         keep = ("id", "url", "date", "end_time", "speed", "opening", "result", "me", "white", "black")
-        summary.append({k: d[k] for k in keep} | {"counts": counts})
+        summary.append({k: d[k] for k in keep} | {"counts": counts, "plies": max(len(d["nodes"]) - 1, 0)})
     summary.sort(key=lambda d: d["end_time"], reverse=True)
     with open(os.path.join(OUT, "data", "index.json"), "w", encoding="utf-8") as fh:
         json.dump({"user": user, "games": summary}, fh, separators=(",", ":"))

@@ -20,7 +20,7 @@ concurrency:
 
 env:
   CHESS_USERNAME: Rocketmig
-  GAME_COUNT: "10"
+  GAME_COUNT: "30"
   KEEP_ONLY_LATEST: "1"  # the site shows only the latest GAME_COUNT games
   # Pinned commit of the analysis engine wrapper, reviewed before use.
   TOOL_REPO: Chess-analysis-mcp/tintins-chess-analysis
