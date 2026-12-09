@@ -45,9 +45,36 @@
     <div class="dossier-metrics" id="stats"></div>
   </section>
 
+  <section class="insights-grid" id="insights-grid" aria-label="Performance trends and top openings">
+    <div class="card insight-card">
+      <div class="insight-head">
+        <h2>Accuracy &amp; Game Rating</h2>
+        <span class="trend-legend">
+          <span><i class="leg-dot acc-dot"></i>Accuracy</span>
+          <span><i class="leg-dot rat-dot"></i>Rating</span>
+        </span>
+      </div>
+      <svg class="trend-svg" id="trend-svg" role="img" aria-label="Recent accuracy and game rating trend"></svg>
+      <p class="trend-foot muted num" id="trend-foot">Last 20 games</p>
+    </div>
+    <div class="card insight-card">
+      <div class="insight-head">
+        <h2>Top Openings</h2>
+        <span class="muted insight-tip">Click to filter</span>
+      </div>
+      <div class="openings-list" id="openings-list"></div>
+    </div>
+  </section>
+
   <section class="list-toolbar" aria-label="Filter games">
     <div class="filter-group" id="speed-filters" role="group" aria-label="Time control"></div>
     <div class="filter-group" id="result-filters" role="group" aria-label="Outcome"></div>
+    <select class="sort-select" id="sort-select" aria-label="Sort games">
+      <option value="latest">Latest</option>
+      <option value="rating">Highest Rating</option>
+      <option value="accuracy">Highest Accuracy</option>
+      <option value="errors">Most Mistakes</option>
+    </select>
     <label class="search-box">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
       <input id="search" type="search" placeholder="Search opponent or opening…" autocomplete="off">
@@ -55,7 +82,10 @@
   </section>
 
   <div class="list-meta-row">
-    <h2 id="list-heading">Recent games</h2>
+    <div class="list-heading-wrap">
+      <h2 id="list-heading">Recent games</h2>
+      <span class="opening-filter-pill" id="opening-filter-pill" hidden></span>
+    </div>
     <div class="list-meta-actions">
       <p class="updated muted" id="updated"></p>
       <button class="refresh-btn" id="refresh-games" type="button" title="Reload latest games">

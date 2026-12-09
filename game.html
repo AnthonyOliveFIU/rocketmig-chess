@@ -82,9 +82,13 @@
 
     <aside class="panel" aria-label="Game review">
       <section class="card move-card" id="move-card" tabindex="-1">
+        <div class="panel-head coach-head">
+          <h2>Coach</h2>
+          <span id="cls-pill-slot"></span>
+        </div>
         <div class="coach-wrap">
           <div class="coach-avatar" aria-hidden="true">
-            <img src="assets/pieces/wQ.svg" alt="" width="28" height="28">
+            <img src="assets/coach-avatar.jpg" alt="" width="40" height="40">
           </div>
           <div class="coach-bubble" id="coach" aria-live="polite"></div>
         </div>
@@ -98,6 +102,10 @@
           <span class="muted meta-pill" id="meta"></span>
         </div>
         <div class="scoreboard" id="accs"></div>
+        <div class="graph-head">
+          <span>Win Chance</span>
+          <span class="graph-readout num" id="graph-readout"></span>
+        </div>
         <div class="graph-wrap">
           <svg class="graph" id="graph" preserveAspectRatio="none" role="img" aria-label="Win chance over the game"></svg>
         </div>

@@ -260,10 +260,17 @@ $("accs").innerHTML = `
 
 const counts = { white: {}, black: {} };
 for (const n of GN) if (n.cls) counts[n.color][n.cls] = (counts[n.color][n.cls] || 0) + 1;
-$("counts").insertAdjacentHTML("beforeend", CLASS_ORDER.map((k) => `<tr>
-    <td class="num t-${k}">${counts.white[k] || 0}</td>
+const maxCount = Math.max(1, ...CLASS_ORDER.flatMap((k) => [counts.white[k] || 0, counts.black[k] || 0]));
+$("counts").insertAdjacentHTML("beforeend", CLASS_ORDER.map((k) => {
+  const wc = counts.white[k] || 0, bc = counts.black[k] || 0;
+  const ww = Math.round((wc / maxCount) * 100), bw = Math.round((bc / maxCount) * 100);
+  return `<tr>
+    <td class="num t-${k}">${wc}</td>
+    <td class="bar-cell w"><span class="rep-track w"><span class="rep-bar" style="width:${ww}%;background:var(--c-${k})"></span></span></td>
     <td><span class="k">${badge(k)}${CLASS[k].label}</span></td>
-    <td class="num t-${k}">${counts.black[k] || 0}</td></tr>`).join(""));
+    <td class="bar-cell b"><span class="rep-track b"><span class="rep-bar" style="width:${bw}%;background:var(--c-${k})"></span></span></td>
+    <td class="num t-${k}">${bc}</td></tr>`;
+}).join(""));
 
 let rows = "";
 for (let k = 0; k < N; k += 2) {
@@ -289,6 +296,7 @@ $("moments").addEventListener("click", (e) => {
 });
 
 const graph = $("graph");
+const graphReadout = $("graph-readout");
 const W = Math.max(N, 1);
 graph.setAttribute("viewBox", `0 0 ${W} 100`);
 graph.innerHTML = `<polygon points="0,100 ${GN.map((n, k) => `${k},${(100 - n.w).toFixed(1)}`).join(" ")} ${N},100" fill="#eceae4"/>
@@ -296,11 +304,28 @@ graph.innerHTML = `<polygon points="0,100 ${GN.map((n, k) => `${k},${(100 - n.w)
   ${GN.filter((n) => n.color === g.me && ["mistake", "miss", "blunder"].includes(n.cls)).map((n) =>
     `<line x1="${n.ply}" x2="${n.ply}" y1="0" y2="100" stroke="var(--c-${n.cls})" stroke-width="2" vector-effect="non-scaling-stroke" opacity=".85"/>`).join("")}
   <line id="cursor" y1="0" y2="100" stroke="#e5b94c" stroke-width="2.5" vector-effect="non-scaling-stroke"/>`;
+
+function updateGraphReadout(k) {
+  const idx = Math.max(0, Math.min(N, k));
+  const wPct = Math.round(GN[idx].w);
+  if (idx === 0) {
+    graphReadout.textContent = `Start · ${wPct}% White`;
+    return;
+  }
+  const mv = GN[idx - 1];
+  graphReadout.textContent = `${moveNum(mv.n, mv.color)} ${mv.san} · ${wPct}% White`;
+}
+
 graph.addEventListener("click", (e) => {
   stopAuto();
   const r = graph.getBoundingClientRect();
   go(Math.round(((e.clientX - r.left) / r.width) * W), { sound: true });
 });
+graph.addEventListener("mousemove", (e) => {
+  const r = graph.getBoundingClientRect();
+  updateGraphReadout(Math.round(((e.clientX - r.left) / r.width) * W));
+});
+graph.addEventListener("mouseleave", () => updateGraphReadout(vbase === null ? i : vbase));
 
 // ---------- persistent board squares + animated pieces ----------
 const sqElems = new Map();
@@ -486,13 +511,15 @@ const headline = (cls, num, san, extra = "") =>
   `<div class="headline t-${cls}">${badge(cls)}<span>${num} ${esc(san)} ${CLASS[cls].phrase}${extra}</span></div>`;
 
 function renderCoach() {
-  const coach = $("coach"), actions = $("actions");
-  let html = "", acts = "";
+  const coach = $("coach"), actions = $("actions"), pillSlot = $("cls-pill-slot");
+  let html = "", acts = "", pill = "";
   if (vbase === null) {
     if (i === 0) {
+      pill = `<span class="cls-pill">Start</span>`;
       html = `<div class="headline">Starting position</div><p>Step forward with <kbd>→</kbd> or press <kbd>Space</kbd> to play through the game.</p>`;
     } else {
       const m = GN[i - 1];
+      pill = classPill(m.cls);
       const body = m.cls === "book" ? m.text.replace(/^.*? in the /, "")
         : m.text.startsWith(m.san + " ") ? m.text.replace(/^.*?[.!](\s|$)/, "") : m.text;
       html = headline(m.cls, moveNum(m.n, m.color), m.san) + (body ? `<p>${esc(body)}</p>` : "");
@@ -504,13 +531,16 @@ function renderCoach() {
   } else {
     const path = vars.slice(0, vi).map((v, k) => (k === 0 || v.color === "white" ? moveNum(v.n, v.color) + " " : "") + v.san).join(" ");
     if (vi === 0) {
+      pill = `<span class="cls-pill">${retry ? "Retry" : "Variation"}</span>`;
       html = retry ? `<div class="headline">Retry: find a better move than ${esc(retry.san)}</div><p>Play a move on the board.</p>`
                    : `<div class="headline">Exploring variation</div><p>Move a piece on the board to analyze.</p>`;
     } else {
       const v = vars[vi - 1];
       if (!v.cls) {
+        pill = `<span class="cls-pill">Analyzing</span>`;
         html = `<div class="headline"><span class="spinner" aria-hidden="true"></span><span>${moveNum(v.n, v.color)} ${esc(v.san)}: analyzing…</span></div>`;
       } else {
+        pill = classPill(v.cls);
         const pe = parentEval(vi - 1);
         const bestSan = pe && pe.best ? sanLine(vi > 1 ? vars[vi - 2].fen : GN[vbase].fen, [pe.best])[0] : null;
         const good = ["brilliant", "great", "best", "excellent", "forced"].includes(v.cls);
@@ -524,6 +554,7 @@ function renderCoach() {
     acts += `<button class="btn${acts ? "" : " primary"}" type="button" data-act="back">Back to game</button>`;
   }
   if (engine.failed && vbase !== null) html += `<p class="muted">The in-browser engine couldn't start, so moves you try can't be rated.</p>`;
+  pillSlot.innerHTML = pill;
   coach.innerHTML = html;
   actions.innerHTML = acts;
 
@@ -560,6 +591,7 @@ function render(opts = {}) {
   }
   $("cursor").setAttribute("x1", at);
   $("cursor").setAttribute("x2", at);
+  updateGraphReadout(at);
   if (!onMain && vi > 0 && !vars[vi - 1].cls && !vars[vi - 1].pending) rate(vars[vi - 1]);
   prevView = { vbase, i, vi, flipped };
 }

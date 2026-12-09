@@ -36,6 +36,11 @@ function badge(cls) {
   return c ? `<span class="badge ${cls}" title="${c.label}" role="img" aria-label="${c.label}">${c.glyph}</span>` : "";
 }
 
+function classPill(cls) {
+  const c = CLASS[cls];
+  return c ? `<span class="cls-pill ${cls}">${badge(cls)}<span>${esc(c.label)}</span></span>` : "";
+}
+
 function speedBadge(speed) {
   const s = (speed || "rapid").toLowerCase();
   const ico = SPEED_ICON[s] || SPEED_ICON.rapid;
@@ -60,6 +65,12 @@ function fmtDate(d) {
   if (!d) return "";
   const [y, m, day] = d.split(".").map(Number);
   return new Date(y, m - 1, day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function fmtShortDate(d) {
+  if (!d) return "";
+  const [y, m, day] = d.split(".").map(Number);
+  return new Date(y, m - 1, day).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 // Mirrors build.py's game_rating() so older cached JSONs also display estimated Game Rating.
