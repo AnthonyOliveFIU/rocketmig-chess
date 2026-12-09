@@ -20,6 +20,8 @@ import json
 import math
 import os
 import sys
+import time
+from datetime import datetime, timezone
 
 TOOL_DIR = os.environ.get("TOOL_DIR", "C:/Users/antho/tools/tintins-chess-analysis")
 sys.path.insert(0, TOOL_DIR)
@@ -395,6 +397,25 @@ def needs_review(path):
         return True
 
 
+def fetch_recent_games(user, count, attempts=3):
+    """Fetch recent games from Chess.com with retry/backoff for transient errors."""
+    last_err = None
+    for attempt in range(1, attempts + 1):
+        try:
+            games = chesscom.fetch_user_games(user, max=count)
+            if games:
+                return games
+            print(f"attempt {attempt}/{attempts}: Chess.com returned 0 games", flush=True)
+        except Exception as exc:
+            last_err = exc
+            print(f"attempt {attempt}/{attempts}: fetch failed: {exc}", flush=True)
+        if attempt < attempts:
+            time.sleep(attempt * 3)
+    if last_err is not None:
+        raise last_err
+    return []
+
+
 def main():
     user, count = sys.argv[1], int(sys.argv[2])
     os.makedirs(GAMES_DIR, exist_ok=True)
@@ -404,9 +425,10 @@ def main():
     with open(os.path.join(OUT, "data", "book.json"), "w", encoding="utf-8") as fh:
         json.dump({epd: name for epd, (_eco, name) in sorted(book.items())}, fh, separators=(",", ":"))
     new = 0
-    fetched = chesscom.fetch_user_games(user, max=count)
-    if os.environ.get("KEEP_ONLY_LATEST") == "1":
+    fetched = fetch_recent_games(user, count)
+    if fetched and os.environ.get("KEEP_ONLY_LATEST") == "1":
         # Show only the latest `count` games: drop reviews of games that fell out of the window.
+        # Guarded on non-empty `fetched` so a transient Chess.com outage never wipes saved games.
         keep = {f"{g.game_id}.json" for g in fetched}
         for path in glob.glob(os.path.join(GAMES_DIR, "*.json")):
             if os.path.basename(path) not in keep:
@@ -417,7 +439,11 @@ def main():
             for g in todo:
                 me = "white" if g.white.lower() == user.lower() else "black"
                 print(f"analyzing {g.white} vs {g.black} ({g.date})", flush=True)
-                data = review(g, me, eng, book)
+                try:
+                    data = review(g, me, eng, book)
+                except Exception as exc:
+                    print(f"skipping {g.game_id} ({g.white} vs {g.black}): {exc}", flush=True)
+                    continue
                 with open(os.path.join(GAMES_DIR, f"{g.game_id}.json"), "w", encoding="utf-8") as fh:
                     json.dump(data, fh, separators=(",", ":"))
                 new += 1
@@ -447,8 +473,17 @@ def main():
         keep = ("id", "url", "date", "end_time", "speed", "opening", "result", "me", "white", "black")
         summary.append({k: d[k] for k in keep} | {"counts": counts, "plies": max(len(d["nodes"]) - 1, 0)})
     summary.sort(key=lambda d: d["end_time"], reverse=True)
-    with open(os.path.join(OUT, "data", "index.json"), "w", encoding="utf-8") as fh:
-        json.dump({"user": user, "games": summary}, fh, separators=(",", ":"))
+    index_path = os.path.join(OUT, "data", "index.json")
+    prev_index = {}
+    try:
+        with open(index_path, encoding="utf-8") as fh:
+            prev_index = json.load(fh)
+    except (OSError, ValueError):
+        pass
+    if prev_index.get("user") != user or prev_index.get("games") != summary or "updated_at" not in prev_index:
+        updated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with open(index_path, "w", encoding="utf-8") as fh:
+            json.dump({"user": user, "updated_at": updated_at, "games": summary}, fh, separators=(",", ":"))
     print(f"{new} game(s) analyzed, {len(summary)} total")
 
 

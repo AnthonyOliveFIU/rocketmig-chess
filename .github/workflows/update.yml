@@ -4,8 +4,10 @@ name: Update games
 
 on:
   schedule:
-    - cron: "7 * * * *"
+    - cron: "11 * * * *"
   workflow_dispatch:
+  repository_dispatch:
+    types: [sync-games]
   push:
     branches: [main]
 
@@ -61,26 +63,33 @@ jobs:
       - name: Commit new games
         id: commit
         run: |
-          git add data assets/pieces
+          git add -A data assets/pieces
           if git diff --cached --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git commit -m "Add new games"
-            git push
-            echo "changed=true" >> "$GITHUB_OUTPUT"
+            for attempt in 1 2 3; do
+              git fetch origin main
+              git rebase origin/main
+              if git push origin main; then
+                echo "changed=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              echo "Push attempt $attempt failed, retrying..."
+              sleep 3
+            done
+            echo "Failed to push new games after 3 attempts" >&2
+            exit 1
           fi
 
-  deploy:
+  package:
     needs: update
-    # Deploy on every run: a queued scheduled run can replace a pending push run, so the
+    # Package on every run: a queued scheduled run can replace a pending push run, so the
     # scheduled run must also ship any UI change, not only new games.
     if: always() && needs.update.result != 'failure'
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -89,5 +98,27 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: .
+
+  deploy:
+    needs: package
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Wait for Pages artifact metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 15); do
+            count=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq '[.artifacts[] | select(.name == "github-pages" and .expired == false)] | length')
+            if [ "${count:-0}" -ge 1 ]; then
+              echo "Pages artifact ready (count=$count)"
+              exit 0
+            fi
+            echo "Waiting for Pages artifact metadata ($attempt/15)..."
+            sleep 2
+          done
+          echo "Pages artifact not visible yet; proceeding to deploy-pages"
       - id: deploy
         uses: actions/deploy-pages@v5

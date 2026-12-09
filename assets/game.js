@@ -36,6 +36,14 @@ let retry = null;     // {ply, san} while retrying a game move
 let selected = null;  // selected square for tap-to-move
 let marked = new Set(); // right-click highlighted squares
 let autoTimer = null;
+const AUTO_SPEEDS = [0.5, 1, 1.5, 2, 3];
+const AUTO_BASE_MS = 720;
+let autoSpeed = (() => {
+  try {
+    const v = parseFloat(localStorage.getItem("chess_autoplay_speed"));
+    return AUTO_SPEEDS.includes(v) ? v : 1;
+  } catch { return 1; }
+})();
 let prevView = { vbase: null, i: N, vi: 0, flipped };
 
 // ---------- sound toggle ----------
@@ -419,12 +427,13 @@ function renderBoard(animate = true) {
         if (!img) return;
         const [fc, fr] = sqColRow(fromSq);
         const [tc, tr] = sqColRow(toSq);
+        const slideDur = autoTimer ? Math.min(115, Math.max(55, Math.round(autoDelay() * 0.45))) : 115;
         img.animate(
           [
             { transform: `translate3d(${fc * 100}%, ${fr * 100}%, 0)` },
             { transform: `translate3d(${tc * 100}%, ${tr * 100}%, 0)` },
           ],
-          { duration: 115, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)" }
+          { duration: slideDur, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)" }
         );
       };
       animateSq(trans.from, trans.to);
@@ -556,6 +565,36 @@ function render(opts = {}) {
 }
 
 // ---------- auto-play ----------
+const autoDelay = () => Math.round(AUTO_BASE_MS / autoSpeed);
+function syncSpeedBtn() {
+  const btn = $("speed");
+  if (!btn) return;
+  $("speed-lbl").textContent = `${autoSpeed}×`;
+  btn.classList.toggle("is-custom", autoSpeed !== 1);
+  btn.setAttribute("aria-label", `Autoplay speed: ${autoSpeed}x. Click to change.`);
+  btn.title = `Autoplay speed (${autoSpeed}×) · [ slower · ] faster`;
+}
+function startAutoLoop() {
+  clearInterval(autoTimer);
+  autoTimer = setInterval(() => {
+    if (vbase !== null || i >= N) { stopAuto(); return; }
+    go(i + 1, { sound: true });
+    if (i >= N) stopAuto();
+  }, autoDelay());
+}
+function setAutoSpeed(nextSpeed) {
+  autoSpeed = nextSpeed;
+  try { localStorage.setItem("chess_autoplay_speed", String(autoSpeed)); } catch {}
+  syncSpeedBtn();
+  if (autoTimer) startAutoLoop();
+}
+function cycleAutoSpeed() {
+  const idx = AUTO_SPEEDS.indexOf(autoSpeed);
+  // Step forward from 1x -> 1.5x -> 2x -> 3x -> 0.5x -> 1x
+  setAutoSpeed(AUTO_SPEEDS[(idx + 1) % AUTO_SPEEDS.length]);
+}
+syncSpeedBtn();
+
 function stopAuto() {
   if (!autoTimer) return;
   clearInterval(autoTimer);
@@ -567,11 +606,7 @@ function toggleAuto() {
   if (autoTimer) { stopAuto(); return; }
   if (vbase !== null) go(i);
   if (i >= N) go(0);
-  autoTimer = setInterval(() => {
-    if (vbase !== null || i >= N) { stopAuto(); return; }
-    go(i + 1, { sound: true });
-    if (i >= N) stopAuto();
-  }, 720);
+  startAutoLoop();
   render({ animate: false });
 }
 
@@ -663,12 +698,15 @@ $("next").onclick = () => {
 };
 $("last").onclick = () => { stopAuto(); go(N, { sound: true }); };
 $("flip").onclick = () => { flipped = !flipped; render({ animate: false }); };
+$("speed").onclick = cycleAutoSpeed;
 
 document.addEventListener("keydown", (e) => {
   if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest("input, textarea")) return;
   const map = { ArrowLeft: "prev", ArrowRight: "next", Home: "first", End: "last" };
   if (map[e.key]) { e.preventDefault(); $(map[e.key]).click(); }
   else if (e.key === " ") { e.preventDefault(); toggleAuto(); }
+  else if (e.key === "[") setAutoSpeed(AUTO_SPEEDS[Math.max(0, AUTO_SPEEDS.indexOf(autoSpeed) - 1)]);
+  else if (e.key === "]") setAutoSpeed(AUTO_SPEEDS[Math.min(AUTO_SPEEDS.length - 1, AUTO_SPEEDS.indexOf(autoSpeed) + 1)]);
   else if (e.key === "f" || e.key === "F") $("flip").click();
   else if (e.key === "Escape" && vbase !== null) { stopAuto(); go(i); }
 });
